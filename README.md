@@ -21,7 +21,7 @@ All settings are in the sidebar on the left, grouped into collapsible sections. 
 | **Number of samples** | Biological samples in the batch. |
 | **Injections per sample** | Technical replicates (e.g. 2 = each sample injected twice). |
 | **Gradient / method run time** | Length of one injection's LC method, in minutes. |
-| **Buffer per injection** | Extra time per injection for autosampler draw, needle wash or any dead time between runs. |
+| **Buffer per injection** | Time between the end of one run and the start of the next (autosampler draw, needle wash, MS ready/data file overhead). Default 2 min; usually 1–3 min. To measure yours, compare the timestamps of consecutive data files from a past sequence. The pump keeps flowing during this time, so it counts towards solvent use. |
 
 **Manual entry:** to use a method that isn't in the list, choose *Manual entry*. This clears the **Method editor** on the **Solvents** tab (the sidebar has a link to it), where you type the pump timetable — see [Adding or editing a method](#adding-or-editing-a-method). Results update as you type; save it with a name to add it to the LC method list.
 
@@ -96,7 +96,7 @@ Every injection, including blanks and QCs, is assumed to run the selected gradie
 | Method | Column | Flow | Source |
 |---|---|---|---|
 | Lipidomics (RP, 30 min) | ACQUITY UPLC CSH C18, 2.1 × 100 mm, 1.7 µm; 20 column volumes | 0.26 mL/min | Gradient from Hu et al. (2008) *J Proteome Res* 7:4982–4991, [doi:10.1021/pr800373m](https://doi.org/10.1021/pr800373m) |
-| Metabolomics (Z-HILIC, Girel 2023) | Atlantis Premier BEH Z-HILIC, 2.1 × 150 mm, 1.7 µm; 50 column volumes | 0.35 mL/min gradient, 0.45 mL/min equilibration | Girel et al. (2023) *J Chromatogr A* 1697:463994, [doi:10.1016/j.chroma.2023.463994](https://doi.org/10.1016/j.chroma.2023.463994) |
+| Metabolomics (Z-HILIC, Girel 2023) | Atlantis Premier BEH Z-HILIC, 2.1 × 150 mm, 1.7 µm; 50 column volumes. A = aqueous, B = organic (swapped relative to the paper) | 0.35 mL/min gradient, 0.45 mL/min equilibration | Girel et al. (2023) *J Chromatogr A* 1697:463994, [doi:10.1016/j.chroma.2023.463994](https://doi.org/10.1016/j.chroma.2023.463994) |
 
 Built-in methods can't be overwritten or deleted, but you can edit one and save it under a new name.
 

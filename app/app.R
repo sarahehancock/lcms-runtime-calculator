@@ -18,8 +18,10 @@ builtin_methods <- list(
   # BEH Z-HILIC method from Girel et al. 2023, J Chromatogr A 1697:463994.
   # "gradient at 350 uL/min and equilibration stage at 450 uL/min" (Discussion).
   "Metabolomics (Z-HILIC, Girel 2023)" = data.frame(
+    # A and B are swapped relative to the paper: here A = aqueous
+    # (10 mM NH4OAc, MeCN/H2O 1:9) and B = organic (10 mM NH4OAc, MeCN/H2O 9:1).
     time = c(0, 2, 20, 20.5, 24, 24.1, 27, 27.1, 34.5),
-    B    = c(0, 0, 72, 100, 100, 0, 0, 0, 0),
+    B    = c(100, 100, 28, 0, 0, 100, 100, 100, 100),
     flow = c(0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.35, 0.45, 0.45)
   )
 )
@@ -188,9 +190,11 @@ ui <- page_navbar(
         num("n_samples", "Number of samples", 48, min = 1),
         num("reps", "Injections per sample (technical reps)", 1, min = 1),
         num("gradient", "Gradient / method run time (min)", 30, step = 0.5),
-        num("buffer", "Buffer per injection (min)", 1, step = 0.25),
-        helpText("Buffer = autosampler draw, needle wash, or any dead time ",
-                 "between injections.")
+        num("buffer", "Buffer per injection (min)", 2, step = 0.25),
+        helpText("Buffer = time between the end of one run and the start of the next: ",
+                 "autosampler draw, needle wash, MS ready/data file overhead. ",
+                 "Usually 1-3 min; check the timestamps of consecutive files in a past ",
+                 "sequence to measure yours. The pump keeps flowing during this time.")
       ),
       accordion_panel(
         "Polarity",
