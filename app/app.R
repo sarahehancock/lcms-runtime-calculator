@@ -95,7 +95,10 @@ gradient_volumes <- function(df) {
 
 # Build one polarity's injection order. Blanks are spread evenly through the
 # run (first at the start, last at the end once there are 2 or more).
-build_sequence <- function(n, reps, n_blanks, qc_start, qc_end, qc_every) {
+# AcquireX deep scan adds reference injections (blanks / inclusion reference)
+# followed by iterative DDA injections, at the start or end of the sequence.
+build_sequence <- function(n, reps, n_blanks, qc_start, qc_end, qc_every,
+                           ax_ref = 0, ax_dda = 0, ax_where = "end") {
   blank_slots <- if (n_blanks > 0) round(seq(0, n, length.out = n_blanks)) else integer(0)
   type <- character(0); label <- character(0)
   qc_i <- 0; blk_i <- 0
@@ -108,6 +111,14 @@ build_sequence <- function(n, reps, n_blanks, qc_start, qc_end, qc_every) {
     }
   }
 
+  add_acquirex <- function() {
+    ref_names <- if (ax_ref == 3) c("AX_MeOH_blank", "AX_sample_blank", "AX_inclusion_ref")
+                 else sprintf("AX_ref_%02d", seq_len(ax_ref))
+    for (j in seq_len(ax_ref)) add("AcquireX", ref_names[j])
+    for (j in seq_len(ax_dda)) add("AcquireX", sprintf("AX_DDA_%02d", j))
+  }
+
+  if (ax_where == "start") add_acquirex()
   add_blanks(0)
   for (j in seq_len(qc_start)) add("QC", sprintf("QC_start_%02d", j))
   for (i in seq_len(n)) {
@@ -123,6 +134,7 @@ build_sequence <- function(n, reps, n_blanks, qc_start, qc_end, qc_every) {
   }
   for (j in seq_len(qc_end)) add("QC", sprintf("QC_end_%02d", j))
   add_blanks(n)
+  if (ax_where == "end") add_acquirex()
 
   data.frame(Type = type, Name = label, stringsAsFactors = FALSE)
 }
@@ -131,7 +143,7 @@ num <- function(id, label, value, min = 0, step = 1) {
   numericInput(id, label, value = value, min = min, step = step)
 }
 
-inj_types <- c("Sample", "QC", "Blank")
+inj_types <- c("Sample", "QC", "Blank", "AcquireX")
 
 MANUAL <- "Manual entry"   # LC method option: type a new timetable in the method editor
 
@@ -235,6 +247,19 @@ ui <- page_navbar(
         conditionalPanel(
           "input.qc_diff",
           num("qc_time", "QC method run time (min)", 15, step = 0.5)
+        ),
+        hr(),
+        checkboxInput("ax_use", "Include AcquireX deep scan runs", FALSE),
+        conditionalPanel(
+          "input.ax_use",
+          layout_columns(
+            num("ax_ref", "Reference injections", 3),
+            num("ax_dda", "DDA injections", 5)
+          ),
+          radioButtons("ax_where", "Run them", inline = TRUE,
+                       choices = c("At the end" = "end", "At the start" = "start")),
+          helpText("References = blank / inclusion runs (3 gives MeOH blank, sample blank ",
+                   "and inclusion reference). Counts are per polarity and use the same LC method.")
         )
       ),
       accordion_panel(
@@ -594,14 +619,18 @@ server <- function(input, output, session) {
       n = floor(input$n_samples), reps = max(1, floor(clean(input$reps, 1))),
       n_blanks = floor(clean(input$n_blanks)),
       qc_start = floor(clean(input$qc_start)), qc_end = floor(clean(input$qc_end)),
-      qc_every = floor(clean(input$qc_every))
+      qc_every = floor(clean(input$qc_every)),
+      ax_ref = if (isTRUE(input$ax_use)) floor(clean(input$ax_ref)) else 0,
+      ax_dda = if (isTRUE(input$ax_use)) floor(clean(input$ax_dda)) else 0,
+      ax_where = input$ax_where %||% "end"
     )
 
     grad <- clean(input$gradient)
     method_time <- c(
       Sample = grad,
       Blank  = if (isTRUE(input$blk_short)) clean(input$blk_time) else grad,
-      QC     = if (isTRUE(input$qc_diff))   clean(input$qc_time)  else grad
+      QC     = if (isTRUE(input$qc_diff))   clean(input$qc_time)  else grad,
+      AcquireX = grad
     )
     base$Minutes <- unname(method_time[base$Type]) + clean(input$buffer)
 
@@ -691,7 +720,8 @@ server <- function(input, output, session) {
     b <- breakdown()
     par(mar = c(4, 7, 1, 1))
     cols <- c(Sample = "#2C3E50", QC = "#18BC9C", Blank = "#95A5A6",
-              Switchover = "#E74C3C", Equilibration = "#F39C12")[b$Type]
+              AcquireX = "#8E44AD", Switchover = "#E74C3C",
+              Equilibration = "#F39C12")[b$Type]
     barplot(rev(b$Minutes / 60), names.arg = rev(b$Type), horiz = TRUE, las = 1,
             col = rev(cols), border = NA, xlab = "Hours")
   })
