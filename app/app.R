@@ -95,10 +95,7 @@ gradient_volumes <- function(df) {
 
 # Build one polarity's injection order. Blanks are spread evenly through the
 # run (first at the start, last at the end once there are 2 or more).
-# AcquireX deep scan adds reference injections (blanks / inclusion reference)
-# followed by iterative DDA injections, at the start or end of the sequence.
-build_sequence <- function(n, reps, n_blanks, qc_start, qc_end, qc_every,
-                           ax_ref = 0, ax_dda = 0, ax_where = "end") {
+build_sequence <- function(n, reps, n_blanks, qc_start, qc_end, qc_every) {
   blank_slots <- if (n_blanks > 0) round(seq(0, n, length.out = n_blanks)) else integer(0)
   type <- character(0); label <- character(0)
   qc_i <- 0; blk_i <- 0
@@ -111,14 +108,6 @@ build_sequence <- function(n, reps, n_blanks, qc_start, qc_end, qc_every,
     }
   }
 
-  add_acquirex <- function() {
-    ref_names <- if (ax_ref == 3) c("AX_MeOH_blank", "AX_sample_blank", "AX_inclusion_ref")
-                 else sprintf("AX_ref_%02d", seq_len(ax_ref))
-    for (j in seq_len(ax_ref)) add("AcquireX", ref_names[j])
-    for (j in seq_len(ax_dda)) add("AcquireX", sprintf("AX_DDA_%02d", j))
-  }
-
-  if (ax_where == "start") add_acquirex()
   add_blanks(0)
   for (j in seq_len(qc_start)) add("QC", sprintf("QC_start_%02d", j))
   for (i in seq_len(n)) {
@@ -134,9 +123,33 @@ build_sequence <- function(n, reps, n_blanks, qc_start, qc_end, qc_every,
   }
   for (j in seq_len(qc_end)) add("QC", sprintf("QC_end_%02d", j))
   add_blanks(n)
-  if (ax_where == "end") add_acquirex()
 
   data.frame(Type = type, Name = label, stringsAsFactors = FALSE)
+}
+
+# AcquireX deep scan injection names for one polarity, in run order:
+# other injections (e.g. solvent blank), sample blanks, inclusion references, DDA.
+acquirex_names <- function(n_other, n_blank, n_incl, n_dda) {
+  nm <- function(prefix, k) if (k == 1) prefix else sprintf("%s_%02d", prefix, seq_len(k))
+  c(if (n_other > 0) nm("AX_other", n_other),
+    if (n_blank > 0) nm("AX_sample_blank", n_blank),
+    if (n_incl  > 0) nm("AX_inclusion_ref", n_incl),
+    if (n_dda   > 0) sprintf("AX_DDA_%02d", seq_len(n_dda)))
+}
+
+# Insert a switchover row wherever consecutive injections change between Pos and Neg
+add_switchovers <- function(df, minutes) {
+  if (minutes <= 0 || nrow(df) < 2) return(df)
+  pol <- df$Polarity
+  chg <- which(pol[-1] %in% c("Pos", "Neg") & pol[-length(pol)] %in% c("Pos", "Neg") &
+               pol[-1] != pol[-length(pol)]) + 1
+  if (!length(chg)) return(df)
+  gap <- data.frame(Polarity = "", Type = "Switchover", Name = "Polarity switchover",
+                    Minutes = minutes, stringsAsFactors = FALSE)
+  pieces <- split(df, findInterval(seq_len(nrow(df)), chg))
+  out <- pieces[[1]]
+  for (k in seq_along(pieces)[-1]) out <- rbind(out, gap, pieces[[k]])
+  out
 }
 
 num <- function(id, label, value, min = 0, step = 1) {
@@ -253,13 +266,18 @@ ui <- page_navbar(
         conditionalPanel(
           "input.ax_use",
           layout_columns(
-            num("ax_ref", "Reference injections", 3),
+            num("ax_other", "Other injections", 1),
+            num("ax_blank", "Sample blanks", 1)
+          ),
+          layout_columns(
+            num("ax_incl", "Inclusion references", 1),
             num("ax_dda", "DDA injections", 5)
           ),
           radioButtons("ax_where", "Run them", inline = TRUE,
                        choices = c("At the end" = "end", "At the start" = "start")),
-          helpText("References = blank / inclusion runs (3 gives MeOH blank, sample blank ",
-                   "and inclusion reference). Counts are per polarity and use the same LC method.")
+          helpText("Run in this order, all pos then all neg (or just the selected polarity ",
+                   "in single-polarity mode). Other = e.g. a solvent/MeOH blank. ",
+                   "Uses the same LC method.")
         )
       ),
       accordion_panel(
@@ -619,10 +637,7 @@ server <- function(input, output, session) {
       n = floor(input$n_samples), reps = max(1, floor(clean(input$reps, 1))),
       n_blanks = floor(clean(input$n_blanks)),
       qc_start = floor(clean(input$qc_start)), qc_end = floor(clean(input$qc_end)),
-      qc_every = floor(clean(input$qc_every)),
-      ax_ref = if (isTRUE(input$ax_use)) floor(clean(input$ax_ref)) else 0,
-      ax_dda = if (isTRUE(input$ax_use)) floor(clean(input$ax_dda)) else 0,
-      ax_where = input$ax_where %||% "end"
+      qc_every = floor(clean(input$qc_every))
     )
 
     grad <- clean(input$gradient)
@@ -632,6 +647,7 @@ server <- function(input, output, session) {
       QC     = if (isTRUE(input$qc_diff))   clean(input$qc_time)  else grad,
       AcquireX = grad
     )
+    inj_min <- function(type) unname(method_time[type]) + clean(input$buffer)
     base$Minutes <- unname(method_time[base$Type]) + clean(input$buffer)
 
     gap_row <- function(type, name, minutes)
@@ -650,11 +666,25 @@ server <- function(input, output, session) {
       pos <- cbind(Polarity = "Pos", base, stringsAsFactors = FALSE)
       neg <- cbind(Polarity = "Neg", base, stringsAsFactors = FALSE)
       pos$Name <- paste0(pos$Name, "_pos"); neg$Name <- paste0(neg$Name, "_neg")
-      sw <- clean(input$switchover)
-      df <- if (sw > 0)
-        rbind(pos, gap_row("Switchover", "Polarity switchover", sw), neg)
-      else rbind(pos, neg)
+      df <- rbind(pos, neg)
     }
+
+    # AcquireX deep scan block: all pos, then all neg
+    if (isTRUE(input$ax_use)) {
+      ax <- acquirex_names(floor(clean(input$ax_other)), floor(clean(input$ax_blank)),
+                           floor(clean(input$ax_incl)),  floor(clean(input$ax_dda)))
+      if (length(ax)) {
+        pols <- if (input$polarity == "single") input$single_pol else c("Pos", "Neg")
+        axdf <- do.call(rbind, lapply(pols, function(p)
+          data.frame(Polarity = p, Type = "AcquireX", Name = paste0(ax, "_", tolower(p)),
+                     Minutes = inj_min("AcquireX"), stringsAsFactors = FALSE)))
+        df <- if (identical(input$ax_where, "start")) rbind(axdf, df) else rbind(df, axdf)
+      }
+    }
+
+    # Source switchover time whenever a pos/neg block changes polarity
+    if (input$polarity == "both" && input$pol_order == "batch")
+      df <- add_switchovers(df, clean(input$switchover))
 
     setup <- eq()$min
     if (setup > 0) df <- rbind(gap_row("Equilibration", "Pre-sequence equilibration", setup), df)
